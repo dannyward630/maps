@@ -435,9 +435,13 @@
     if (!routeData || !navigator.geolocation || nav) return;
     pickingStart = false;
     nav = { route: routeData, prep: FliskNav.prepare(routeData), spoken: -1, off: 0, last: null, muted: false, done: false, rerouting: false, at: 0, hits: FliskNav.onRoute(routeData, reports), told: new Set(), alert: null, reporting: false };
+    const session = nav;
     nav.timer = setInterval(async () => {
-      await loadReports(); // other drivers keep reporting while you drive
-      if (nav) nav.hits = FliskNav.onRoute(nav.route, reports);
+      const version = directionsVersion;
+      const isCurrent = () => nav === session && directionsVersion === version;
+      if (!isCurrent()) return;
+      await loadReports(isCurrent); // other drivers keep reporting while you drive
+      if (isCurrent()) session.hits = FliskNav.onRoute(session.route, reports);
     }, 120000);
     $('#app').classList.add('navigating');
     nav.watch = navigator.geolocation.watchPosition(onFix, () => toast('Waiting for your location…'), { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });

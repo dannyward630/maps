@@ -9,6 +9,9 @@ function openDirections() {
   const mapEvents = new Map();
   const panelEvents = new Map();
   const requests = [];
+  const intervals = new Map();
+  let nextInterval = 0;
+  const appRoot = { classList: { add() {}, remove() {} }, appendChild() {}, addEventListener() {} };
   const panel = { addEventListener: (name, fn) => panelEvents.set(name, fn) };
   const line = [];
   const roadMarkers = [];
@@ -21,6 +24,7 @@ function openDirections() {
     addLayer() {}
     getSource() { return { setData: (geojson) => line.push(geojson) }; }
     fitBounds() {}
+    easeTo() {}
     getZoom() { return 12; }
   }
   class Marker {
@@ -35,11 +39,13 @@ function openDirections() {
   const context = {
     window: { FLISK_MAPS: { self: url.origin, search: 'https://search.flisk.si' }, addEventListener() {}, innerWidth: 800 },
     document: {
-      querySelector: (selector) => selector === '#panel' ? panel : { addEventListener() {} },
+      querySelector: (selector) => selector === '#panel' ? panel : selector === '#app' ? appRoot : selector === '#nav' ? null : { addEventListener() {} },
       addEventListener() {},
       createElement: () => ({}),
     },
-    navigator: {},
+    navigator: { geolocation: { watchPosition() { return 1; }, clearWatch() {} } },
+    setInterval(fn, ms) { const id = ++nextInterval; intervals.set(id, { fn, ms }); return id; },
+    clearInterval(id) { intervals.delete(id); },
     maplibregl: {
       Map: MapView,
       Marker,
@@ -68,6 +74,11 @@ function openDirections() {
   });
   return {
     panel, line, requests, click, roadMarkers,
+    refreshReports() {
+      const timer = [...intervals.values()].find(({ ms }) => ms === 120000);
+      expect(timer).toBeDefined();
+      return timer.fn();
+    },
     get url() { return url; },
     take(path, profile) {
       const position = requests.findIndex(({ endpoint }) => endpoint.pathname === path && (!profile || endpoint.searchParams.get('profile') === profile));
@@ -133,4 +144,22 @@ test('going back while reports are loading cannot draw the old route or report m
   expect(page.panel.innerHTML).toContain('<h1>Fixture Park</h1>');
   expect(page.line.at(-1)).toEqual({ type: 'FeatureCollection', features: [] });
   expect(page.roadMarkers).toHaveLength(0);
+});
+
+
+test('a timer report refresh cannot restore markers after leaving Directions', async () => {
+  for (const leave of [false, true]) {
+    const page = openDirections();
+    page.take('/api/route', 'car').resolve(route('Drive around the park'));
+    await flush();
+    page.take('/api/reports').resolve(reports());
+    await flush();
+    await page.click('a', 'start');
+    const refresh = page.refreshReports();
+    const response = page.take('/api/reports');
+    if (leave) await page.click('a', 'back');
+    response.resolve(Response.json({ reports: [{ id: 'late', lon: 14.49, lat: 46.05, kind: 'closed' }] }));
+    await refresh;
+    expect(page.roadMarkers).toHaveLength(leave ? 0 : 1);
+  }
 });
